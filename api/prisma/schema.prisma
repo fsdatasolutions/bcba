@@ -1,0 +1,237 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SubscriptionTier {
+  TRIAL
+  PRO
+  ENTERPRISE
+}
+
+enum UserRole {
+  ADMIN
+  SUPERVISOR
+  CLINICIAN
+  VIEWER
+}
+
+enum AgeRange {
+  AGE_0_5
+  AGE_6_12
+  AGE_13_17
+  AGE_18_25
+  AGE_26_PLUS
+}
+
+enum ClientSetting {
+  CLINIC
+  SCHOOL
+  HOME
+  COMMUNITY
+}
+
+enum BehaviorFunction {
+  ATTENTION
+  ESCAPE
+  TANGIBLE
+  SENSORY
+  UNKNOWN
+}
+
+enum MeasurementType {
+  FREQUENCY
+  DURATION
+  LATENCY
+  INTERVAL
+}
+
+enum BehaviorStatus {
+  ACTIVE
+  MASTERED
+  DISCONTINUED
+}
+
+enum DocumentType {
+  ASSESSMENT
+  TREATMENT_PLAN
+  PROGRESS_NOTE
+  INTAKE
+  OTHER
+}
+
+enum PiiScanStatus {
+  PENDING
+  PASSED
+  FLAGGED
+}
+
+model Account {
+  id               String           @id @default(uuid())
+  name             String
+  baaSignedAt      DateTime?        @map("baa_signed_at")
+  dataRegion       String           @default("us-east-1") @map("data_region")
+  subscriptionTier SubscriptionTier @default(TRIAL) @map("subscription_tier")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  users         User[]
+  clients       Client[]
+  behaviors     Behavior[]
+  interventions Intervention[]
+  documents     Document[]
+
+  @@map("accounts")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  accountId    String   @map("account_id")
+  email        String   @unique // stored AES-256 encrypted
+  displayName  String   @map("display_name")
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(CLINICIAN)
+  mfaEnabled   Boolean  @default(false) @map("mfa_enabled")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  account       Account        @relation(fields: [accountId], references: [id])
+  clients       Client[]       @relation("ClientCreatedBy")
+  documents     Document[]     @relation("DocumentUploadedBy")
+  sessions      Session[]
+
+  @@map("users")
+}
+
+model Client {
+  id             String        @id @default(uuid())
+  accountId      String        @map("account_id")
+  alias          String
+  ageRange       AgeRange      @map("age_range")
+  diagnosisCodes String[]      @map("diagnosis_codes")
+  setting        ClientSetting
+  active         Boolean       @default(true)
+  createdBy      String        @map("created_by")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  account       Account        @relation(fields: [accountId], references: [id])
+  createdByUser User           @relation("ClientCreatedBy", fields: [createdBy], references: [id])
+  behaviors     Behavior[]
+  interventions Intervention[]
+  documents     Document[]
+  sessions      Session[]
+
+  @@map("clients")
+}
+
+model Behavior {
+  id                    String          @id @default(uuid())
+  clientId              String          @map("client_id")
+  accountId             String          @map("account_id")
+  label                 String
+  operationalDefinition String          @map("operational_definition") @db.Text
+  topography            String[]
+  functionHypothesis    BehaviorFunction @map("function_hypothesis")
+  baselineFrequency     String?         @map("baseline_frequency")
+  measurementType       MeasurementType @map("measurement_type")
+  status                BehaviorStatus  @default(ACTIVE)
+  version               Int             @default(1)
+  createdAt             DateTime        @default(now()) @map("created_at")
+  updatedAt             DateTime        @updatedAt @map("updated_at")
+
+  account       Account        @relation(fields: [accountId], references: [id])
+  client        Client         @relation(fields: [clientId], references: [id])
+  interventions Intervention[]
+
+  @@map("behaviors")
+}
+
+model Intervention {
+  id                      String   @id @default(uuid())
+  clientId                String   @map("client_id")
+  behaviorId              String   @map("behavior_id")
+  accountId               String   @map("account_id")
+  title                   String
+  strategies              Json
+  antecedentModifications String?  @map("antecedent_modifications") @db.Text
+  reinforcementSchedule   String?  @map("reinforcement_schedule") @db.Text
+  crisisProtocol          String?  @map("crisis_protocol") @db.Text
+  successCriteria         String?  @map("success_criteria") @db.Text
+  generatedByAi           Boolean  @default(false) @map("generated_by_ai")
+  version                 Int      @default(1)
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  account  Account  @relation(fields: [accountId], references: [id])
+  client   Client   @relation(fields: [clientId], references: [id])
+  behavior Behavior @relation(fields: [behaviorId], references: [id])
+
+  @@map("interventions")
+}
+
+model Document {
+  id             String        @id @default(uuid())
+  clientId       String        @map("client_id")
+  accountId      String        @map("account_id")
+  documentType   DocumentType  @map("document_type")
+  title          String
+  storageKey     String        @map("storage_key")
+  vectorNamespace String       @map("vector_namespace")
+  chunkCount     Int           @default(0) @map("chunk_count")
+  piiScanStatus  PiiScanStatus @default(PENDING) @map("pii_scan_status")
+  uploadedBy     String        @map("uploaded_by")
+  uploadedAt     DateTime      @default(now()) @map("uploaded_at")
+
+  account      Account @relation(fields: [accountId], references: [id])
+  client       Client  @relation(fields: [clientId], references: [id])
+  uploadedByUser User  @relation("DocumentUploadedBy", fields: [uploadedBy], references: [id])
+
+  @@map("documents")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  clientId  String   @map("client_id")
+  accountId String   @map("account_id")
+  userId    String   @map("user_id")
+  title     String   @default("New Session")
+  module    String   @default("CONSULTATION")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  client   Client    @relation(fields: [clientId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
+  messages Message[]
+
+  @@map("sessions")
+}
+
+model Message {
+  id        String   @id @default(uuid())
+  sessionId String   @map("session_id")
+  role      String   // 'user' | 'assistant'
+  content   String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id])
+
+  @@map("messages")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  accountId String   @map("account_id") // no FK — forensic table
+  userId    String   @map("user_id")
+  clientId  String?  @map("client_id")
+  eventType String   @map("event_type")
+  module    String?
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("audit_logs")
+}
